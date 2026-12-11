@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Store</title>
+  <meta name="description" content="Online store: apparel, accessories, music and more.">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="ann">Free delivery on larger orders · Cash on delivery, JazzCash, Easypaisa &amp; bank transfer</div>
+  <header class="top">
+    <a href="#/" class="brand" id="brand">STORE</a>
+    <nav class="dnav"><a href="#/shop">Shop</a><a href="#/events">Events</a><a href="#/about">About</a></nav>
+    <nav class="top-r">
+      <a href="#/wishlist" aria-label="Wishlist">♥</a>
+      <a href="#/account" id="accLink">Log in</a>
+      <a href="#/cart" id="cartLink">Cart [0]</a>
+      <button id="menuBtn" class="burger" aria-expanded="false" aria-controls="menu">Menu</button>
+    </nav>
+    <div class="menu" id="menu" hidden>
+      <nav>
+        <a href="#/">Home</a><a href="#/shop">Shop</a><a href="#/wishlist">Wishlist</a><a href="#/events">Events</a><a href="#/about">About</a>
+        <a href="#/account" id="menuAccount">Account</a><a href="#/admin" id="menuAdmin" hidden>Admin</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="app" tabindex="-1"></main>
+
+  <footer class="foot">
+    <div class="fgrid">
+      <div><div id="footBrand"></div><p class="dim">Quality products, delivered across Pakistan.</p></div>
+      <div><b>Shop</b><a href="#/shop">All products</a><a href="#/wishlist">Wishlist</a><a href="#/cart">Cart</a></div>
+      <div><b>Help</b><a href="#/account">My orders</a><a href="#/about">About us</a><a href="#/events">Events</a></div>
+      <div><b>We accept</b><div class="badges"><span>Cash on delivery</span><span>JazzCash</span><span>Easypaisa</span><span>Bank transfer</span></div></div>
+    </div>
+    <div class="mono dim copy">© Store. All rights reserved.</div>
+  </footer>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="/app.js"></script>
+</body>
+</html>
