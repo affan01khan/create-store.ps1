@@ -186,7 +186,7 @@ async function account() {
   view(`<h1 class="page-title">Account</h1><div class="inline" style="justify-content:space-between;margin-bottom:30px"><div><b>${esc(user.name)}</b><div class="mono dim">${esc(user.email)}</div></div>
     <div class="inline">${user.role === 'admin' ? '<a class="btn ghost sm" href="#/admin">Admin panel</a>' : ''}<button class="btn ghost sm" data-act="logout">Log out</button></div></div>
     <div class="kicker"><span>/ order history</span></div>
-    ${orders.map((o) => `<div class="order"><header><b>Order #${o.id}</b><span class="status ${o.status}">${o.status}</span><span class="mono dim">${fmtDate(o.created_at)}</span><span class="mono">${money(o.total)}</span></header>
+    ${orders.map((o) => `<div class="order"><header><b>Order #${o.id}</b><span class="status ${o.status}">${o.status}</span><span class="mono dim">${fmtDate(o.created_at)}</span><span class="mono">${money(o.total)}</span>${o.status === 'pending' ? `<button class="btn ghost sm danger" data-act="ocancel" data-id="${o.id}">Cancel order</button>` : ''}</header>
       ${o.items.map((i) => `<div class="dim">${esc(i.name)} × ${i.qty}</div>`).join('')}<div class="mono dim" style="margin-top:8px">${esc(o.address)}, ${esc(o.city)} · ${esc(o.payment)}${o.paid ? ' · PAID' : ''}</div></div>`).join('') || '<p class="dim mono">No orders yet.</p>'}`);
 }
 
@@ -233,7 +233,7 @@ async function adminPage(tab = 'dashboard') {
   }
   if (tab === 'orders') {
     const os = await api('/admin/orders');
-    return view(head + `<div class="scroll"><table class="tbl"><tr><th>#</th><th>Customer</th><th>Items</th><th>Total</th><th>Date</th><th>Status</th></tr>${os.map((o) => `<tr><td>${o.id}</td>
+    return view(head + `<p><a class="btn ghost sm" href="/api/admin/orders.csv">Export CSV</a></p><div class="scroll"><table class="tbl"><tr><th>#</th><th>Customer</th><th>Items</th><th>Total</th><th>Date</th><th>Status</th></tr>${os.map((o) => `<tr><td>${o.id}</td>
       <td>${esc(o.name)}<div class="dim">${esc(o.email)}<br>${esc(o.phone)}<br>${esc(o.address)}, ${esc(o.city)}</div></td><td>${o.items.map((i) => `${esc(i.name)} × ${i.qty}`).join('<br>')}</td><td>${money(o.total)}<div class="dim">${esc(o.payment)}${o.payment_ref ? '<br>Ref: ' + esc(o.payment_ref) : ''}</div><button class="btn ghost sm" style="margin-top:6px" data-act="opaid" data-id="${o.id}" data-paid="${o.paid ? 0 : 1}">${o.paid ? 'Paid ✓' : 'Mark paid'}</button></td><td>${fmtDate(o.created_at)}</td>
       <td>${o.status === 'cancelled' ? '<span class="status cancelled">cancelled</span>' : `<select data-act="ostatus" data-id="${o.id}">${['pending', 'processing', 'shipped', 'delivered', 'cancelled'].map((s) => `<option ${s === o.status ? 'selected' : ''}>${s}</option>`).join('')}</select>`}</td></tr>`).join('') || '<tr><td class="dim">No orders yet</td></tr>'}</table></div>`);
   }
@@ -286,6 +286,7 @@ document.addEventListener('click', async (e) => {
       if (ex) ex.qty = Math.min(p.stock, ex.qty + qty); else cart.push({ id: p.id, name: p.name, price: p.price, image: p.image, stock: p.stock, qty });
       saveCart(); toast('Added to cart');
     }
+    else if (act === 'ocancel') { if (confirm('Cancel this order?')) { await api(`/orders/${id}/cancel`, 'POST'); toast('Order cancelled'); account(); } }
     else if (act === 'opaid') { await api(`/admin/orders/${id}/paid`, 'PUT', { paid: Number(b.dataset.paid) }); refresh(); }
     else if (act === 'wish') {
       wish = wish.includes(id) ? wish.filter((x) => x !== id) : [...wish, id]; localStorage.setItem('wish', JSON.stringify(wish));

@@ -12,6 +12,7 @@ const db = require('./db');
 
 const PORT = process.env.PORT || 3000;
 const SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
+if (process.env.NODE_ENV === 'production' && SECRET === 'dev-secret-change-me') { console.error('Set JWT_SECRET before running in production'); process.exit(1); }
 const STORE_NAME = process.env.STORE_NAME || 'VOID/STORE';
 const CURRENCY = process.env.CURRENCY || 'PKR';
 const PAY = { cod: { label: 'Cash on Delivery' } };
@@ -20,6 +21,7 @@ for (const [id, label, env, def] of [['jazzcash', 'JazzCash', 'PAY_JAZZCASH', '0
 const STATUSES = ['pending', 'processing', 'shipped', 'delivered', 'cancelled'];
 
 const app = express();
+app.set('trust proxy', 1);
 const csp = helmet.contentSecurityPolicy.getDefaultDirectives();
 csp['upgrade-insecure-requests'] = null;
 csp['img-src'] = ["'self'", 'data:', 'https:'];
@@ -62,11 +64,12 @@ function adminOnly(req, res, next) {
 }
 function setCookie(res, user) {
   const token = jwt.sign({ id: user.id }, SECRET, { expiresIn: '7d' });
-  res.cookie('token', token, { httpOnly: true, sameSite: 'lax', maxAge: 7 * 864e5 });
+  res.cookie('token', token, { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', maxAge: 7 * 864e5 });
 }
 const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 30, message: { error: 'Too many attempts, try again later' } });
 
 // ---------- public ----------
+app.get('/healthz', (req, res) => res.send('ok'));
 app.get('/api/config', (req, res) => res.json({ name: STORE_NAME, currency: CURRENCY, pay: Object.entries(PAY).map(([id, m]) => ({ id, ...m })) }));
 
 app.post('/api/register', authLimiter, (req, res) => {
@@ -166,6 +169,18 @@ const withItems = (orders) => orders.map((o) => ({ ...o, items: db.prepare('SELE
 app.get('/api/orders', auth, (req, res) =>
   res.json(withItems(db.prepare('SELECT * FROM orders WHERE user_id=? ORDER BY id DESC').all(req.user.id))));
 
+app.post('/api/orders/:id/cancel', auth, (req, res) => {
+  const o = db.prepare('SELECT * FROM orders WHERE id=? AND user_id=?').get(int(req.params.id), req.user.id);
+  if (!o) return fail(res, 404, 'Order not found');
+  if (o.status !== 'pending') return fail(res, 400, 'Only pending orders can be cancelled');
+  db.transaction(() => {
+    for (const i of db.prepare('SELECT * FROM order_items WHERE order_id=?').all(o.id))
+      db.prepare('UPDATE products SET stock = stock + ? WHERE id=?').run(i.qty, i.product_id);
+    db.prepare("UPDATE orders SET status='cancelled' WHERE id=?").run(o.id);
+  })();
+  res.json({ ok: true });
+});
+
 // ---------- admin ----------
 const admin = express.Router();
 admin.use(auth, adminOnly);
@@ -211,6 +226,13 @@ admin.delete('/categories/:id', (req, res) => { db.prepare('DELETE FROM categori
 
 admin.get('/orders', (req, res) =>
   res.json(withItems(db.prepare('SELECT o.*, u.email FROM orders o JOIN users u ON u.id=o.user_id ORDER BY o.id DESC').all())));
+admin.get('/orders.csv', (req, res) => {
+  const q = (v) => { v = String(v ?? ''); if (/^[=+\-@\t\r]/.test(v)) v = "'" + v; return '"' + v.replace(/"/g, '""') + '"'; };
+  const head = ['id', 'date', 'customer', 'email', 'phone', 'city', 'address', 'payment', 'payment_ref', 'paid', 'status', 'discount', 'shipping', 'total'];
+  const rows = db.prepare('SELECT o.*, u.email FROM orders o JOIN users u ON u.id=o.user_id ORDER BY o.id').all();
+  const csv = [head.join(',')].concat(rows.map((o) => [o.id, o.created_at, o.name, o.email, o.phone, o.city, o.address, o.payment, o.payment_ref, o.paid ? 'yes' : 'no', o.status, o.discount, o.shipping, o.total].map(q).join(','))).join('\r\n');
+  res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="orders.csv"' }).send('\ufeff' + csv);
+});
 admin.put('/orders/:id/status', (req, res) => {
   const status = str(req.body.status, 20), id = int(req.params.id);
   if (!STATUSES.includes(status)) return fail(res, 400, 'Invalid status');
