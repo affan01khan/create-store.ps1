@@ -82,6 +82,16 @@ function seed() {
 for (const c of ['discount INTEGER NOT NULL DEFAULT 0', 'shipping INTEGER NOT NULL DEFAULT 0', "payment_ref TEXT DEFAULT ''", 'paid INTEGER NOT NULL DEFAULT 0']) {
   try { db.exec(`ALTER TABLE orders ADD COLUMN ${c}`); } catch {}
 }
+db.exec("CREATE TABLE IF NOT EXISTS user_state (user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, cart TEXT NOT NULL DEFAULT '[]', wish TEXT NOT NULL DEFAULT '[]')");
+try { db.exec("ALTER TABLE events ADD COLUMN image TEXT DEFAULT ''"); } catch {}
+db.exec("CREATE TABLE IF NOT EXISTS coupons (code TEXT PRIMARY KEY, percent INTEGER NOT NULL CHECK (percent BETWEEN 1 AND 90), active INTEGER NOT NULL DEFAULT 1, expires TEXT DEFAULT '', min_total INTEGER NOT NULL DEFAULT 0, uses INTEGER NOT NULL DEFAULT 0)");
+for (const c of ['ALTER TABLE products ADD COLUMN active INTEGER NOT NULL DEFAULT 1', "ALTER TABLE orders ADD COLUMN coupon TEXT DEFAULT ''"]) { try { db.exec(c); } catch {} }
+if (!db.prepare('SELECT 1 FROM coupons').get()) db.exec("INSERT INTO coupons(code,percent) VALUES ('WELCOME10',10),('VOID20',20)");
+db.exec("CREATE TABLE IF NOT EXISTS user_state (user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, cart TEXT NOT NULL DEFAULT '[]', wish TEXT NOT NULL DEFAULT '[]')");
+try { db.exec("ALTER TABLE events ADD COLUMN image TEXT DEFAULT ''"); } catch {}
+db.exec("CREATE TABLE IF NOT EXISTS coupons (code TEXT PRIMARY KEY, percent INTEGER NOT NULL CHECK (percent BETWEEN 1 AND 90), active INTEGER NOT NULL DEFAULT 1, expires TEXT DEFAULT '', min_total INTEGER NOT NULL DEFAULT 0, uses INTEGER NOT NULL DEFAULT 0)");
+for (const c of ['ALTER TABLE products ADD COLUMN active INTEGER NOT NULL DEFAULT 1', "ALTER TABLE orders ADD COLUMN coupon TEXT DEFAULT ''"]) { try { db.exec(c); } catch {} }
+if (!db.prepare('SELECT 1 FROM coupons').get()) db.exec("INSERT INTO coupons(code,percent) VALUES ('WELCOME10',10),('VOID20',20)");
 seed();
 
 module.exports = db;

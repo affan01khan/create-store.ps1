@@ -100,3 +100,45 @@ test('TC14 reviews need login and a valid rating', async () => {
   assert.equal((await call(`/api/products/${product.id}/reviews`, { method: 'POST', cookie: user, body: { rating: 9 } })).status, 400);
   assert.equal((await call(`/api/products/${product.id}/reviews`, { method: 'POST', cookie: user, body: { rating: 5, comment: 'Great' } })).status, 200);
 });
+
+test('TC15 cart and wishlist belong to the account, not the browser', async () => {
+  const b = (await call('/api/register', { method: 'POST', body: { name: 'B User', email: 'b@test.com', password: 'secret1' } })).cookie;
+  assert.equal((await call('/api/state')).status, 401);
+  const put = await call('/api/state', { method: 'PUT', cookie: user, body: { cart: [{ id: product.id, qty: 2, name: 'x', price: 1, stock: 5 }], wish: [product.id] } });
+  assert.equal(put.status, 200);
+  assert.equal((await call('/api/state', { cookie: user })).data.cart.length, 1);
+  assert.deepEqual((await call('/api/state', { cookie: b })).data, { cart: [], wish: [] });
+});
+
+test('TC20 admin manages coupons; expired, inactive or too-small orders are refused', async () => {
+  const mk = (b) => call('/api/admin/coupons', { method: 'POST', cookie: admin, body: b });
+  assert.equal((await mk({ code: 'BAD CODE', percent: 10 })).status, 400);
+  assert.equal((await mk({ code: 'FLASH50', percent: 50, min_total: 999999 })).status, 200);
+  assert.equal((await mk({ code: 'FLASH50', percent: 50 })).status, 409);
+  assert.equal((await mk({ code: 'OLD10', percent: 10, expires: '2020-01-01' })).status, 200);
+  assert.equal((await call('/api/coupon/OLD10?sub=5000')).status, 400);
+  assert.equal((await call('/api/coupon/FLASH50?sub=100')).status, 400);
+  assert.equal((await call('/api/coupon/WELCOME10?sub=100')).status, 200);
+  assert.equal((await call('/api/admin/coupons/FLASH50/active', { method: 'PUT', cookie: admin, body: { active: 0 } })).status, 200);
+  assert.equal((await call('/api/coupon/FLASH50?sub=999999')).status, 400);
+  assert.equal((await call('/api/admin/coupons/OLD10', { method: 'DELETE', cookie: admin })).status, 200);
+  assert.equal((await call('/api/admin/coupons', { cookie: user })).status, 403);
+});
+test('TC21 hidden products leave the shop and cannot be ordered; stock and copy tools work', async () => {
+  const id = (await call('/api/admin/products', { method: 'POST', cookie: admin, body: { name: 'Hidden Thing', price: 100, stock: 5 } })).data.id;
+  assert.equal((await call(`/api/admin/products/${id}/active`, { method: 'PUT', cookie: admin, body: { active: 0 } })).status, 200);
+  assert.ok(!(await call('/api/products')).data.some((p) => p.id === id));
+  assert.ok((await call('/api/products?all=1', { cookie: admin })).data.some((p) => p.id === id));
+  assert.equal((await call('/api/products/' + id)).status, 404);
+  assert.equal((await call('/api/orders', { method: 'POST', cookie: user, body: order([{ id, qty: 1 }]) })).status, 400);
+  assert.equal((await call(`/api/admin/products/${id}/duplicate`, { method: 'POST', cookie: admin })).status, 200);
+  assert.equal((await call(`/api/admin/products/${id}/stock`, { method: 'PUT', cookie: admin, body: { stock: -1 } })).status, 400);
+  assert.equal((await call(`/api/admin/products/${id}/stock`, { method: 'PUT', cookie: admin, body: { stock: 9 } })).status, 200);
+});
+test('TC22 dashboard statistics and customer-only count', async () => {
+  const s = (await call('/api/admin/stats', { cookie: admin })).data;
+  assert.ok(Array.isArray(s.daily) && s.recent.length >= 1 && s.avg > 0 && typeof s.unpaid.c === 'number');
+  assert.ok(s.users >= 1);
+  const users = (await call('/api/admin/users', { cookie: admin })).data;
+  assert.ok(users.every((u) => typeof u.spent === 'number'));
+});

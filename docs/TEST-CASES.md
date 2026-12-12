@@ -23,3 +23,7 @@ Run all automated tests with `npm test` (the server starts on a temporary databa
 | TC17 | UI | Place an order with each payment method | Order confirmed; reference visible to admin | Manual |
 | TC18 | UI | Admin uploads a product picture | Picture shows on shop and product page | Manual |
 | TC19 | UI | Open `#/admin` as a customer | Redirected to login | Manual |
+| TC20 | Coupons | Create, duplicate, expired, minimum-order, switch off, delete; customer access | Correct 200 / 400 / 409 / 403 | Automated |
+| TC21 | Products | Hide product, order hidden product, copy, negative stock | Hidden from shop, order refused, 400 for bad stock | Automated |
+| TC22 | Dashboard | Statistics fields and customer count | Daily sales, average, awaiting payment, recent orders | Automated |
+| TC23 | UI | Quick add, price filter, load more, print invoice | Cart updates, filters apply, invoice prints | Manual |

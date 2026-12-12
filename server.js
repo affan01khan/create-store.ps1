@@ -41,6 +41,7 @@ app.post('/api/admin/upload', cookieParser(), express.json({ limit: '6mb' }), au
 app.use(express.json({ limit: '100kb' }));
 app.use(cookieParser());
 app.use(express.static(path.join(__dirname, 'public')));
+app.use('/api', (req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 
 // ---------- helpers ----------
 const str = (v, max = 200) => String(v ?? '').trim().slice(0, max);
@@ -94,10 +95,25 @@ app.post('/api/login', authLimiter, (req, res) => {
 app.post('/api/logout', (req, res) => { res.clearCookie('token'); res.json({ ok: true }); });
 app.get('/api/me', (req, res) => res.json({ user: currentUser(req) }));
 
+// cart + wishlist belong to the signed-in account (never to the browser)
+app.get('/api/state', auth, (req, res) => {
+  const r = db.prepare('SELECT cart, wish FROM user_state WHERE user_id=?').get(req.user.id);
+  res.json({ cart: JSON.parse(r ? r.cart : '[]'), wish: JSON.parse(r ? r.wish : '[]') });
+});
+app.put('/api/state', auth, (req, res) => {
+  const cart = (Array.isArray(req.body.cart) ? req.body.cart : []).slice(0, 50)
+    .map((i) => ({ id: int(i.id), qty: Math.max(1, Math.min(20, int(i.qty) || 1)), name: str(i.name, 120), price: int(i.price) || 0, image: str(i.image, 500), stock: int(i.stock) || 0 })).filter((i) => i.id > 0);
+  const wish = (Array.isArray(req.body.wish) ? req.body.wish : []).slice(0, 200).map(int).filter((n) => n > 0);
+  db.prepare('INSERT INTO user_state(user_id,cart,wish) VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET cart=excluded.cart, wish=excluded.wish')
+    .run(req.user.id, JSON.stringify(cart), JSON.stringify(wish));
+  res.json({ ok: true });
+});
+
 app.get('/api/categories', (req, res) => res.json(db.prepare('SELECT * FROM categories ORDER BY name').all()));
 
 app.get('/api/products', (req, res) => {
   const where = [], args = [];
+  if (!(req.query.all === '1' && (currentUser(req) || {}).role === 'admin')) where.push('p.active = 1');
   if (req.query.q) { where.push('(p.name LIKE ? OR p.description LIKE ?)'); const q = `%${str(req.query.q, 60)}%`; args.push(q, q); }
   if (req.query.category) { where.push('p.category_id = ?'); args.push(int(req.query.category)); }
   if (req.query.instock === '1') where.push('p.stock > 0');
@@ -110,7 +126,7 @@ app.get('/api/products', (req, res) => {
 
 app.get('/api/products/:id', (req, res) => {
   const p = db.prepare(`SELECT p.*, c.name AS category FROM products p LEFT JOIN categories c ON c.id=p.category_id WHERE p.id=?`).get(int(req.params.id));
-  if (!p) return fail(res, 404, 'Product not found');
+  if (!p || (!p.active && (currentUser(req) || {}).role !== 'admin')) return fail(res, 404, 'Product not found');
   p.reviews = db.prepare('SELECT r.rating,r.comment,r.created_at,u.name FROM reviews r JOIN users u ON u.id=r.user_id WHERE product_id=? ORDER BY r.id DESC').all(p.id);
   res.json(p);
 });
@@ -125,10 +141,17 @@ app.post('/api/products/:id/reviews', auth, (req, res) => {
   res.json({ ok: true });
 });
 
-const COUPONS = { WELCOME10: 10, VOID20: 20 };
+function couponFor(code, sub) {
+  const c = db.prepare('SELECT * FROM coupons WHERE code=?').get(String(code || '').toUpperCase());
+  if (!c || !c.active) return { error: 'Invalid coupon code' };
+  if (c.expires && c.expires < new Date().toISOString().slice(0, 10)) return { error: 'This coupon has expired' };
+  if (sub < c.min_total) return { error: `This coupon needs an order of at least ${c.min_total}` };
+  return { c };
+}
 app.get('/api/coupon/:code', (req, res) => {
   const code = str(req.params.code, 20).toUpperCase();
-  Object.hasOwn(COUPONS, code) ? res.json({ code, percent: COUPONS[code] }) : fail(res, 404, 'Invalid coupon code');
+  const r = couponFor(code, int(req.query.sub) || 0);
+  r.error ? fail(res, 400, r.error) : res.json({ code, percent: r.c.percent });
 });
 
 app.get('/api/events', (req, res) => res.json(db.prepare('SELECT * FROM events ORDER BY date DESC').all()));
@@ -148,14 +171,16 @@ app.post('/api/orders', auth, (req, res) => {
     let total = 0; const lines = [];
     for (const it of items) {
       const qty = int(it.qty), p = db.prepare('SELECT * FROM products WHERE id=?').get(int(it.id));
-      if (!p || !(qty >= 1 && qty <= 20)) throw new Error('Invalid item in cart');
+      if (!p || !p.active || !(qty >= 1 && qty <= 20)) throw new Error('Invalid item in cart');
       if (p.stock < qty) throw new Error(p.stock ? `Only ${p.stock} left of ${p.name}` : `${p.name} is sold out`);
       total += p.price * qty; lines.push({ p, qty });
     }
-    const code = str(req.body.coupon, 20).toUpperCase(), pct = Object.hasOwn(COUPONS, code) ? COUPONS[code] : 0;
+    const code = str(req.body.coupon, 20).toUpperCase(); let pct = 0;
+    if (code) { const r = couponFor(code, total); if (r.error) throw new Error(r.error); pct = r.c.percent; }
     const discount = Math.round(total * pct / 100), shipping = total - discount >= 10000 ? 0 : 300;
     const oid = db.prepare('INSERT INTO orders(user_id,total,discount,shipping,name,phone,address,city,payment,payment_ref) VALUES (?,?,?,?,?,?,?,?,?,?)')
       .run(req.user.id, total - discount + shipping, discount, shipping, name, phone, address, city, pay.label, payId === 'cod' ? '' : ref).lastInsertRowid;
+    if (code && pct) { db.prepare('UPDATE orders SET coupon=? WHERE id=?').run(code, oid); db.prepare('UPDATE coupons SET uses = uses + 1 WHERE code=?').run(code); }
     for (const { p, qty } of lines) {
       db.prepare('INSERT INTO order_items(order_id,product_id,name,price,qty) VALUES (?,?,?,?,?)').run(oid, p.id, p.name, p.price, qty);
       db.prepare('UPDATE products SET stock = stock - ? WHERE id=?').run(qty, p.id);
@@ -190,12 +215,16 @@ admin.get('/stats', (req, res) => {
     sales: db.prepare("SELECT COALESCE(SUM(total),0) v FROM orders WHERE status!='cancelled'").get().v,
     orders: db.prepare('SELECT COUNT(*) v FROM orders').get().v,
     pending: db.prepare("SELECT COUNT(*) v FROM orders WHERE status='pending'").get().v,
-    users: db.prepare('SELECT COUNT(*) v FROM users').get().v,
+    users: db.prepare("SELECT COUNT(*) v FROM users WHERE role='customer'").get().v,
     products: db.prepare('SELECT COUNT(*) v FROM products').get().v,
     lowStock: db.prepare('SELECT id,name,stock FROM products WHERE stock <= 5 ORDER BY stock').all(),
     top: db.prepare(`SELECT oi.name, SUM(oi.qty) qty, SUM(oi.qty*oi.price) revenue FROM order_items oi
       JOIN orders o ON o.id=oi.order_id WHERE o.status!='cancelled' GROUP BY oi.name ORDER BY qty DESC LIMIT 5`).all(),
     byStatus: db.prepare('SELECT status, COUNT(*) n FROM orders GROUP BY status').all(),
+    daily: db.prepare("SELECT substr(created_at,1,10) d, SUM(total) v, COUNT(*) n FROM orders WHERE status!='cancelled' AND created_at >= date('now','-13 days') GROUP BY d").all(),
+    avg: db.prepare("SELECT COALESCE(ROUND(AVG(total)),0) v FROM orders WHERE status!='cancelled'").get().v,
+    unpaid: db.prepare("SELECT COUNT(*) c, COALESCE(SUM(total),0) s FROM orders WHERE paid=0 AND status!='cancelled'").get(),
+    recent: db.prepare('SELECT id,name,total,status,created_at FROM orders ORDER BY id DESC LIMIT 6').all(),
   });
 });
 
@@ -252,8 +281,33 @@ admin.put('/orders/:id/paid', (req, res) => {
   db.prepare('UPDATE orders SET paid=? WHERE id=?').run(req.body.paid ? 1 : 0, int(req.params.id)); res.json({ ok: true });
 });
 
+admin.put('/products/:id/active', (req, res) => { db.prepare('UPDATE products SET active=? WHERE id=?').run(req.body.active ? 1 : 0, int(req.params.id)); res.json({ ok: true }); });
+admin.put('/products/:id/stock', (req, res) => {
+  const n = int(req.body.stock);
+  if (!(n >= 0)) return fail(res, 400, 'Stock must be 0 or more');
+  db.prepare('UPDATE products SET stock=? WHERE id=?').run(n, int(req.params.id)); res.json({ ok: true });
+});
+admin.post('/products/:id/duplicate', (req, res) => {
+  const p = db.prepare('SELECT * FROM products WHERE id=?').get(int(req.params.id));
+  if (!p) return fail(res, 404, 'Product not found');
+  res.json({ id: db.prepare('INSERT INTO products(name,description,price,stock,category_id,image,active) VALUES (?,?,?,?,?,?,0)').run(p.name + ' (copy)', p.description, p.price, p.stock, p.category_id, p.image).lastInsertRowid });
+});
+
+admin.get('/coupons', (req, res) => res.json(db.prepare('SELECT * FROM coupons ORDER BY code').all()));
+admin.post('/coupons', (req, res) => {
+  const code = str(req.body.code, 20).toUpperCase(), percent = int(req.body.percent), min = int(req.body.min_total) || 0, exp = str(req.body.expires, 10);
+  if (!/^[A-Z0-9]{3,20}$/.test(code)) return fail(res, 400, 'Code must be 3 to 20 letters or numbers');
+  if (!(percent >= 1 && percent <= 90)) return fail(res, 400, 'Discount must be 1 to 90 percent');
+  if (min < 0 || (exp && !/^\d{4}-\d{2}-\d{2}$/.test(exp))) return fail(res, 400, 'Check the minimum order and expiry date');
+  if (db.prepare('SELECT 1 FROM coupons WHERE code=?').get(code)) return fail(res, 409, 'That code already exists');
+  db.prepare('INSERT INTO coupons(code,percent,min_total,expires) VALUES (?,?,?,?)').run(code, percent, min, exp); res.json({ ok: true });
+});
+admin.put('/coupons/:code/active', (req, res) => { db.prepare('UPDATE coupons SET active=? WHERE code=?').run(req.body.active ? 1 : 0, str(req.params.code, 20).toUpperCase()); res.json({ ok: true }); });
+admin.delete('/coupons/:code', (req, res) => { db.prepare('DELETE FROM coupons WHERE code=?').run(str(req.params.code, 20).toUpperCase()); res.json({ ok: true }); });
+
 admin.get('/users', (req, res) => res.json(db.prepare(`SELECT u.id,u.name,u.email,u.role,u.created_at,
-  (SELECT COUNT(*) FROM orders WHERE user_id=u.id) AS orders FROM users u ORDER BY u.id`).all()));
+  (SELECT COUNT(*) FROM orders WHERE user_id=u.id) AS orders,
+  (SELECT COALESCE(SUM(total),0) FROM orders WHERE user_id=u.id AND status!='cancelled') AS spent FROM users u ORDER BY u.id`).all()));
 admin.put('/users/:id/role', (req, res) => {
   const role = req.body.role === 'admin' ? 'admin' : 'customer', id = int(req.params.id);
   if (id === req.user.id) return fail(res, 400, "You can't change your own role");

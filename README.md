@@ -13,7 +13,8 @@ A responsive online store with customer accounts, cart, checkout with local paym
 - Product reviews and ratings, related products, events page
 
 **Admin** (`/#/admin`)
-- Dashboard: sales, orders, low stock, top products
+- Dashboard: sales chart, orders, average order, awaiting payment, low stock, top products
+- Coupon manager (expiry, minimum order), hide or copy products, edit stock inline, order filters, printable invoices
 - Add, edit, delete products and categories, upload product pictures
 - Update order status (cancelling restocks), mark orders paid, export orders to CSV
 - Manage users and roles
@@ -42,7 +43,7 @@ Windows shortcut: `.\setup.ps1`. Optional sample data: `node seed-more.js`.
 ```bash
 npm test
 ```
-14 automated API tests cover accounts, pricing, stock, payments, permissions and exports. See [docs/TEST-CASES.md](docs/TEST-CASES.md).
+18 automated API tests cover accounts, pricing, stock, payments, permissions and exports. See [docs/TEST-CASES.md](docs/TEST-CASES.md).
 
 ## Documentation
 - [System design, ER diagram and use cases](docs/DESIGN.md)
